@@ -550,6 +550,370 @@ export async function generateCoachStudentsReport(coachName, students = [], resu
 </html>`;
 }
 
+function escapeHtml(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatIsoDate(iso) {
+  if (!iso) return '—';
+  try {
+    const str = String(iso);
+    if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+      return str.split('T')[0].replace(/-/g, '/');
+    }
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '—';
+    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+  } catch {
+    return '—';
+  }
+}
+
+export function matchStudentsForCoach(coach, students = []) {
+  const coachNameNorm = (coach?.name || '').trim().toLowerCase();
+  const coachIdStr = coach?.id != null ? String(coach.id) : '';
+  return (students || []).filter((u) => {
+    if (coachIdStr && u.coachId != null && String(u.coachId) === coachIdStr) return true;
+    const uCoachNorm = (u.coach || '').trim().toLowerCase();
+    if (!uCoachNorm || !coachNameNorm) return false;
+    return (
+      uCoachNorm === coachNameNorm ||
+      uCoachNorm.includes(coachNameNorm) ||
+      coachNameNorm.includes(uCoachNorm)
+    );
+  });
+}
+
+/**
+ * Generate a comprehensive Word document listing all registered coaches
+ * with all their registration information.
+ */
+export async function generateAllCoachesReport(coaches = [], students = []) {
+  const logoSrc = await fetchLogoBase64();
+  const now = new Date();
+  const reportDate = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}`;
+
+  const headerCellStyle = 'background-color:#1e3a8a; color:#ffffff; border:1px solid #1e3a8a; text-align:center; padding:8px 6px; font-size:10pt; font-weight:bold;';
+  const rowCellStyle = 'border:1px solid #cbd5e1; text-align:center; padding:7px 5px; font-size:9.5pt; vertical-align:middle;';
+  const altRowStyle = 'background-color:#f8fafc;';
+
+  const rowsHtml = (coaches || []).map((c, idx) => {
+    const bgStyle = idx % 2 === 1 ? altRowStyle : '';
+    const school = c.schoolName || c.school_name || '';
+    const assignedCount = matchStudentsForCoach(c, students).length;
+    const joinDateFmt = formatIsoDate(c.createdAt || c.created_at);
+
+    return `<tr style="${bgStyle}">
+      <td style="${rowCellStyle} font-weight:bold;">${idx + 1}</td>
+      <td style="${rowCellStyle} font-weight:800; color:#1e3a8a; text-align:right; padding-right:10px;">${escapeHtml(c.name)}</td>
+      <td style="${rowCellStyle}" dir="ltr">${escapeHtml(c.phone)}</td>
+      <td style="${rowCellStyle}" dir="ltr">${escapeHtml(c.email)}</td>
+      <td style="${rowCellStyle}">${escapeHtml(school)}</td>
+      <td style="${rowCellStyle}">${escapeHtml(c.country)}</td>
+      <td style="${rowCellStyle} font-weight:bold; color:${assignedCount > 0 ? '#15803d' : '#64748b'};">${assignedCount}</td>
+      <td style="${rowCellStyle} color:#64748b;">${joinDateFmt}</td>
+    </tr>`;
+  }).join('');
+
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office"
+    xmlns:w="urn:schemas-microsoft-com:office:word"
+    xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>القائمة الشاملة لجميع المدربين المسجلين</title>
+<!--[if gte mso 9]>
+<xml>
+  <w:WordDocument>
+    <w:View>Print</w:View>
+    <w:Zoom>95</w:Zoom>
+    <w:DocumentKind>DocumentIntranet</w:DocumentKind>
+  </w:WordDocument>
+</xml>
+<![endif]-->
+<style>
+  @page { size: A4 landscape; margin: 1.2cm; }
+  body {
+    font-family: 'Arial', 'Traditional Arabic', 'Simplified Arabic', sans-serif;
+    direction: rtl;
+    text-align: right;
+    margin: 0;
+    padding: 0;
+    font-size: 10pt;
+  }
+  table { border-collapse: collapse; width: 100%; mso-table-lspace:0pt; mso-table-rspace:0pt; }
+  td, th { mso-line-height-rule: exactly; }
+  .title-banner {
+    background-color: #1e3a8a;
+    color: white;
+    padding: 10px 16px;
+    font-size: 13pt;
+    font-weight: bold;
+    margin: 15px 0 10px 0;
+    text-align: center;
+  }
+</style>
+</head>
+<body dir="rtl">
+
+<table width="100%" style="border:none; margin-bottom:14px; border-bottom: 3px solid #1e3a8a; padding-bottom:10px;">
+  <tr>
+    ${buildLogoCell(logoSrc, 'right')}
+    <td align="center" style="border:none; vertical-align:middle;">
+      <p style="margin:2px 0; font-size:18pt; font-weight:900; color:#1e3a8a;">
+        القائمة الشاملة لجميع المدربين المسجلين في المنصة
+      </p>
+      <p style="margin:3px 0; font-size:13pt; font-weight:bold; color:#2563eb;">
+        coach souiher nedjma
+      </p>
+      <p style="margin:2px 0; font-size:10pt; color:#64748b;">
+        تاريخ الإصدار: ${reportDate} &nbsp;|&nbsp; إجمالي المدربين: ${coaches.length} مدرب
+      </p>
+    </td>
+    ${buildLogoCell(logoSrc, 'left')}
+  </tr>
+</table>
+
+<p class="title-banner">👨‍🏫 بيانات المدربين المسجلين الرسمية (${coaches.length} مدرب)</p>
+
+<table width="100%" style="border:1px solid #cbd5e1; margin-top:8px;">
+  <thead>
+    <tr>
+      <th style="${headerCellStyle} width:35px;">#</th>
+      <th style="${headerCellStyle}">اسم المدرب</th>
+      <th style="${headerCellStyle}">رقم الهاتف</th>
+      <th style="${headerCellStyle}">البريد الإلكتروني</th>
+      <th style="${headerCellStyle}">المدرسة / المركز</th>
+      <th style="${headerCellStyle}">البلد / الولاية</th>
+      <th style="${headerCellStyle} width:85px;">عدد الطلاب</th>
+      <th style="${headerCellStyle} width:95px;">تاريخ التسجيل</th>
+    </tr>
+  </thead>
+  <tbody>
+    ${rowsHtml || `<tr><td colspan="8" style="${rowCellStyle} color:#94a3b8;">لا يوجد مدربون مسجلون</td></tr>`}
+  </tbody>
+</table>
+
+<p style="text-align:center; color:#94a3b8; font-size:9pt; margin-top:25px; border-top:1px solid #e2e8f0; padding-top:10px;">
+  جميع الحقوق محفوظة © 2026 coach souiher nedjma &nbsp;|&nbsp; Coach.souihernedjma@gmail.com &nbsp;|&nbsp; +213 664 159 368
+</p>
+
+</body>
+</html>`;
+}
+
+/**
+ * Generate a grouped Word document listing each coach and all students
+ * who registered under that coach (plus a section for unmatched custom coach names).
+ */
+export async function generateCoachesWithStudentsReport(coaches = [], students = []) {
+  const logoSrc = await fetchLogoBase64();
+  const now = new Date();
+  const reportDate = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}`;
+
+  const headerCellStyle = 'background-color:#1e3a8a; color:#ffffff; border:1px solid #1e3a8a; text-align:center; padding:7px 5px; font-size:9.5pt; font-weight:bold;';
+  const rowCellStyle = 'border:1px solid #cbd5e1; text-align:center; padding:6px 5px; font-size:9pt; vertical-align:middle;';
+  const altRowStyle = 'background-color:#f0f9ff;';
+
+  const matchedStudentKeys = new Set();
+  const getStudentKey = (s, fallbackIdx) =>
+    s?.id != null ? `id:${s.id}` : `name:${(s?.name || '').trim().toLowerCase()}:${fallbackIdx}`;
+
+  const buildStudentsRowsHtml = (list) => {
+    if (!list || list.length === 0) {
+      return `<tr><td colspan="7" style="${rowCellStyle} color:#94a3b8; padding:10px;">لم يسجّل أي طالب تحت إشراف هذا المدرب حتى الآن</td></tr>`;
+    }
+    return list.map((s, sIdx) => {
+      const bgStyle = sIdx % 2 === 1 ? altRowStyle : '';
+      const birthYear = s.birthYear || s.birth_year;
+      const birthYearOrAge = birthYear
+        ? `${birthYear}${s.age ? ` (${s.age} سنة)` : ''}`
+        : (s.age ? `${s.age} سنة` : '—');
+      const countryDisplay = s.country || s.wilaya || '';
+      const levelDisplay = s.levelName || s.level_name || '';
+      const catDisplay = s.categoryName || s.category_name || '';
+      const joinDateFmt = formatIsoDate(s.joinDate || s.join_date || s.created_at);
+
+      return `<tr style="${bgStyle}">
+        <td style="${rowCellStyle} font-weight:bold; width:35px;">${sIdx + 1}</td>
+        <td style="${rowCellStyle} font-weight:800; color:#1e3a8a; text-align:right; padding-right:8px;">${escapeHtml(s.name)}</td>
+        <td style="${rowCellStyle}">${escapeHtml(birthYearOrAge)}</td>
+        <td style="${rowCellStyle}">${escapeHtml(countryDisplay)}</td>
+        <td style="${rowCellStyle}">${escapeHtml(levelDisplay)}</td>
+        <td style="${rowCellStyle} font-size:8.5pt; color:#475569;">${escapeHtml(catDisplay)}</td>
+        <td style="${rowCellStyle} color:#64748b;">${joinDateFmt}</td>
+      </tr>`;
+    }).join('');
+  };
+
+  const studentsTableHead = `
+    <thead>
+      <tr>
+        <th style="${headerCellStyle} width:35px;">#</th>
+        <th style="${headerCellStyle}">اسم الطالب</th>
+        <th style="${headerCellStyle}">العمر / سنة الميلاد</th>
+        <th style="${headerCellStyle}">البلد / الولاية</th>
+        <th style="${headerCellStyle}">المستوى</th>
+        <th style="${headerCellStyle}">الفئة العمرية</th>
+        <th style="${headerCellStyle} width:95px;">تاريخ التسجيل</th>
+      </tr>
+    </thead>
+  `;
+
+  const coachSectionsHtml = (coaches || []).map((coach, idx) => {
+    const assigned = matchStudentsForCoach(coach, students);
+    assigned.forEach((s) => {
+      const sIdx = (students || []).indexOf(s);
+      matchedStudentKeys.add(getStudentKey(s, sIdx));
+    });
+
+    const school = coach.schoolName || coach.school_name || '—';
+    const country = coach.country || '—';
+    const phone = coach.phone || '—';
+    const email = coach.email || '—';
+    const joinDateFmt = formatIsoDate(coach.createdAt || coach.created_at);
+
+    return `
+      <div style="margin-top:18px; page-break-inside:avoid;">
+        <table width="100%" style="border:1px solid #1e3a8a; background-color:#eff6ff; margin-bottom:0;">
+          <tr>
+            <td style="padding:9px 14px; border:none; text-align:right;">
+              <p style="margin:0 0 4px 0; font-size:12.5pt; font-weight:900; color:#1e3a8a;">
+                ${idx + 1}. المدرب: ${escapeHtml(coach.name)}
+                <span style="font-size:10pt; font-weight:bold; color:#15803d;"> &nbsp;(${assigned.length} طالب)</span>
+              </p>
+              <p style="margin:0; font-size:9pt; color:#334155;">
+                المدرسة/المركز: <strong>${escapeHtml(school)}</strong>
+                &nbsp;|&nbsp; البلد/الولاية: <strong>${escapeHtml(country)}</strong>
+                &nbsp;|&nbsp; الهاتف: <strong dir="ltr">${escapeHtml(phone)}</strong>
+                &nbsp;|&nbsp; البريد: <strong dir="ltr">${escapeHtml(email)}</strong>
+                &nbsp;|&nbsp; تاريخ التسجيل: <strong>${joinDateFmt}</strong>
+              </p>
+            </td>
+          </tr>
+        </table>
+        <table width="100%" style="border:1px solid #cbd5e1; margin-top:0;">
+          ${studentsTableHead}
+          <tbody>
+            ${buildStudentsRowsHtml(assigned)}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }).join('');
+
+  // Collect students whose entered coach name did not match any registered coach
+  const unmatchedGroups = new Map();
+  (students || []).forEach((s, sIdx) => {
+    const key = getStudentKey(s, sIdx);
+    if (matchedStudentKeys.has(key)) return;
+    const rawCoach = (s.coach || '').trim();
+    if (!rawCoach) return;
+    if (!unmatchedGroups.has(rawCoach)) {
+      unmatchedGroups.set(rawCoach, []);
+    }
+    unmatchedGroups.get(rawCoach).push(s);
+  });
+
+  let unmatchedSectionHtml = '';
+  if (unmatchedGroups.size > 0) {
+    const groupBlocks = Array.from(unmatchedGroups.entries()).map(([coachName, list], gIdx) => `
+      <div style="margin-top:14px; page-break-inside:avoid;">
+        <table width="100%" style="border:1px solid #b45309; background-color:#fffbeb; margin-bottom:0;">
+          <tr>
+            <td style="padding:8px 14px; border:none; text-align:right;">
+              <p style="margin:0; font-size:11pt; font-weight:800; color:#92400e;">
+                ${gIdx + 1}. اسم المدرب المدخل: ${escapeHtml(coachName)} &nbsp;(${list.length} طالب)
+              </p>
+            </td>
+          </tr>
+        </table>
+        <table width="100%" style="border:1px solid #cbd5e1; margin-top:0;">
+          ${studentsTableHead}
+          <tbody>
+            ${buildStudentsRowsHtml(list)}
+          </tbody>
+        </table>
+      </div>
+    `).join('');
+
+    unmatchedSectionHtml = `
+      <div style="margin-top:26px;">
+        <p style="background-color:#b45309; color:#ffffff; padding:9px 14px; font-size:12pt; font-weight:bold; text-align:center; margin:0 0 8px 0;">
+          طلاب مسجلون بأسماء مدربين غير مسجلين في بوابة المعلمين
+        </p>
+        ${groupBlocks}
+      </div>
+    `;
+  }
+
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office"
+    xmlns:w="urn:schemas-microsoft-com:office:word"
+    xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>قائمة المدربين والطلبة المسجلين تحت إشرافهم</title>
+<!--[if gte mso 9]>
+<xml>
+  <w:WordDocument>
+    <w:View>Print</w:View>
+    <w:Zoom>95</w:Zoom>
+    <w:DocumentKind>DocumentIntranet</w:DocumentKind>
+  </w:WordDocument>
+</xml>
+<![endif]-->
+<style>
+  @page { size: A4 landscape; margin: 1.2cm; }
+  body {
+    font-family: 'Arial', 'Traditional Arabic', 'Simplified Arabic', sans-serif;
+    direction: rtl;
+    text-align: right;
+    margin: 0;
+    padding: 0;
+    font-size: 10pt;
+  }
+  table { border-collapse: collapse; width: 100%; mso-table-lspace:0pt; mso-table-rspace:0pt; }
+  td, th { mso-line-height-rule: exactly; }
+</style>
+</head>
+<body dir="rtl">
+
+<table width="100%" style="border:none; margin-bottom:14px; border-bottom: 3px solid #1e3a8a; padding-bottom:10px;">
+  <tr>
+    ${buildLogoCell(logoSrc, 'right')}
+    <td align="center" style="border:none; vertical-align:middle;">
+      <p style="margin:2px 0; font-size:18pt; font-weight:900; color:#1e3a8a;">
+        قائمة المدربين والطلبة المسجلين تحت إشرافهم
+      </p>
+      <p style="margin:3px 0; font-size:13pt; font-weight:bold; color:#2563eb;">
+        coach souiher nedjma
+      </p>
+      <p style="margin:2px 0; font-size:10pt; color:#64748b;">
+        تاريخ الإصدار: ${reportDate} &nbsp;|&nbsp; إجمالي المدربين: ${coaches.length} مدرب &nbsp;|&nbsp; إجمالي الطلاب: ${students.length} طالب
+      </p>
+    </td>
+    ${buildLogoCell(logoSrc, 'left')}
+  </tr>
+</table>
+
+${coachSectionsHtml || `<p style="text-align:center; color:#94a3b8; padding:20px;">لا يوجد مدربون مسجلون في بوابة المعلمين</p>`}
+${unmatchedSectionHtml}
+
+<p style="text-align:center; color:#94a3b8; font-size:9pt; margin-top:25px; border-top:1px solid #e2e8f0; padding-top:10px;">
+  جميع الحقوق محفوظة © 2026 coach souiher nedjma &nbsp;|&nbsp; Coach.souihernedjma@gmail.com &nbsp;|&nbsp; +213 664 159 368
+</p>
+
+</body>
+</html>`;
+}
+
 /**
  * Universal Word Document Downloader
  * Uses Blob with UTF-8 BOM to prevent character corruption and avoid browser URL length limits

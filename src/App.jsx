@@ -24,17 +24,17 @@ function App() {
   const [isAdminView, setIsAdminView] = useState(false);
 
   useEffect(() => {
+    // Check if we are in admin mode via URL first to avoid duplicate fetches
+    if (window.location.pathname === '/admin') {
+      setIsAdminView(true);
+      return;
+    }
+
     // Initial sync with Neon Postgres in background
     fetchStudents();
     fetchCompetitions();
     fetchResults();
     fetchCoaches();
-
-    // Check if we are in admin mode via URL
-    if (window.location.pathname === '/admin') {
-      setIsAdminView(true);
-      return;
-    }
 
     // Try to load user session
     const sessionUser = sessionStorage.getItem('soroban_current_user');

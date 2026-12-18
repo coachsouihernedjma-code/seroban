@@ -3,6 +3,14 @@
  * Bridges frontend state & localStorage with remote Neon Postgres database.
  */
 
+function safeSetStorage(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (err) {
+    console.warn(`[dbSync] Failed to cache ${key} in localStorage:`, err?.message || err);
+  }
+}
+
 // Helper fetch wrapper
 async function apiCall(endpoint, method = 'GET', data = null) {
   try {
@@ -35,7 +43,7 @@ export async function syncStudent(student) {
   } else {
     users.push(student);
   }
-  localStorage.setItem('soroban_users', JSON.stringify(users));
+  safeSetStorage('soroban_users', users);
 
   // Sync with Neon Postgres
   const res = await apiCall('/api/students', 'POST', student);
@@ -45,7 +53,7 @@ export async function syncStudent(student) {
 export async function fetchStudents() {
   const res = await apiCall('/api/students');
   if (res.ok && Array.isArray(res.data)) {
-    localStorage.setItem('soroban_users', JSON.stringify(res.data));
+    safeSetStorage('soroban_users', res.data);
     return res.data;
   }
   return JSON.parse(localStorage.getItem('soroban_users') || '[]');
@@ -60,7 +68,7 @@ export async function syncCoach(coach) {
   } else {
     coaches.push(coach);
   }
-  localStorage.setItem('soroban_coaches', JSON.stringify(coaches));
+  safeSetStorage('soroban_coaches', coaches);
 
   return await apiCall('/api/coaches', 'POST', coach);
 }
@@ -68,7 +76,7 @@ export async function syncCoach(coach) {
 export async function fetchCoaches() {
   const res = await apiCall('/api/coaches');
   if (res.ok && Array.isArray(res.data)) {
-    localStorage.setItem('soroban_coaches', JSON.stringify(res.data));
+    safeSetStorage('soroban_coaches', res.data);
     return res.data;
   }
   return JSON.parse(localStorage.getItem('soroban_coaches') || '[]');
@@ -83,7 +91,7 @@ export async function syncCompetition(competition) {
   } else {
     comps.push(competition);
   }
-  localStorage.setItem('soroban_competitions', JSON.stringify(comps));
+  safeSetStorage('soroban_competitions', comps);
 
   return await apiCall('/api/competitions', 'POST', competition);
 }
@@ -91,7 +99,7 @@ export async function syncCompetition(competition) {
 export async function fetchCompetitions() {
   const res = await apiCall('/api/competitions');
   if (res.ok && Array.isArray(res.data)) {
-    localStorage.setItem('soroban_competitions', JSON.stringify(res.data));
+    safeSetStorage('soroban_competitions', res.data);
     return res.data;
   }
   return JSON.parse(localStorage.getItem('soroban_competitions') || '[]');
@@ -101,7 +109,7 @@ export async function fetchCompetitions() {
 export async function syncResult(result) {
   const results = JSON.parse(localStorage.getItem('soroban_results') || '[]');
   results.push(result);
-  localStorage.setItem('soroban_results', JSON.stringify(results));
+  safeSetStorage('soroban_results', results);
 
   return await apiCall('/api/results', 'POST', result);
 }
@@ -109,7 +117,7 @@ export async function syncResult(result) {
 export async function fetchResults() {
   const res = await apiCall('/api/results');
   if (res.ok && Array.isArray(res.data)) {
-    localStorage.setItem('soroban_results', JSON.stringify(res.data));
+    safeSetStorage('soroban_results', res.data);
     return res.data;
   }
   return JSON.parse(localStorage.getItem('soroban_results') || '[]');

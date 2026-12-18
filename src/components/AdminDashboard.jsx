@@ -1,5 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { generateResultsWordDocument, generateAllStudentsReport, downloadWordDocument } from '../utils/wordExport';
+import {
+  generateResultsWordDocument,
+  generateAllStudentsReport,
+  generateAllCoachesReport,
+  generateCoachesWithStudentsReport,
+  generateCoachStudentsReport,
+  matchStudentsForCoach,
+  downloadWordDocument,
+} from '../utils/wordExport';
 import { levelsData } from '../data/levels';
 import {
   getCompetitions,
@@ -19,7 +27,8 @@ import {
   deleteCoach,
   deleteResultsByLevel,
   deleteResultsByIds,
-  clearAllDatabase
+  clearAllDatabase,
+  checkNeonStatus
 } from '../services/dbSync';
 
 function AdminDashboard() {
@@ -38,6 +47,9 @@ function AdminDashboard() {
   const [coaches, setCoaches] = useState([]);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [coachSearchTerm, setCoachSearchTerm] = useState('');
+  const [loadingData, setLoadingData] = useState(false);
+  const [loadingResults, setLoadingResults] = useState(false);
+  const [dbError, setDbError] = useState('');
 
   // Course Form State
   const [courseTitle, setCourseTitle] = useState('');
@@ -63,35 +75,67 @@ function AdminDashboard() {
   };
 
   const loadAllData = async () => {
-    try {
-      const [studentsData, resultsData, dbComps, coachesData] = await Promise.all([
-        fetchStudents(),
-        fetchResults(),
-        fetchCompetitions(),
-        fetchCoaches(),
-      ]);
+    setLoadingData(true);
+    setLoadingResults(true);
+    setDbError('');
 
+    const statusTask = checkNeonStatus().then((statusRes) => {
+      if (!statusRes?.ok || !statusRes?.data?.connected) {
+        setDbError(
+          statusRes?.error ||
+            statusRes?.data?.error ||
+            'تعذّر الاتصال بقاعدة البيانات (تأكد من ملف .env وإعادة تشغيل خادم التطوير)'
+        );
+      }
+    });
+
+    const studentsTask = fetchStudents().then((studentsData) => {
       if (Array.isArray(studentsData)) {
-        studentsData.sort((a, b) => new Date(b.join_date || b.joinDate || 0) - new Date(a.join_date || a.joinDate || 0));
-        setUsers(studentsData);
+        const sorted = [...studentsData].sort(
+          (a, b) => new Date(b.join_date || b.joinDate || 0) - new Date(a.join_date || a.joinDate || 0)
+        );
+        setUsers(sorted);
       }
+    });
 
-      if (Array.isArray(resultsData)) {
-        resultsData.sort((a, b) => new Date(b.created_at || b.date || 0) - new Date(a.created_at || a.date || 0));
-        setResults(resultsData);
-      }
-
-      if (Array.isArray(dbComps)) {
-        dbComps.sort((a, b) => new Date(b.created_at || b.createdAt || 0) - new Date(a.created_at || a.createdAt || 0));
-        setCompetitions(dbComps);
-      }
-
+    const coachesTask = fetchCoaches().then((coachesData) => {
       if (Array.isArray(coachesData)) {
-        coachesData.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-        setCoaches(coachesData);
+        const sorted = [...coachesData].sort(
+          (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)
+        );
+        setCoaches(sorted);
       }
+    });
+
+    const compsTask = fetchCompetitions().then((dbComps) => {
+      if (Array.isArray(dbComps)) {
+        const sorted = [...dbComps].sort(
+          (a, b) => new Date(b.created_at || b.createdAt || 0) - new Date(a.created_at || a.createdAt || 0)
+        );
+        setCompetitions(sorted);
+      }
+    });
+
+    const resultsTask = fetchResults()
+      .then((resultsData) => {
+        if (Array.isArray(resultsData)) {
+          const sorted = [...resultsData].sort(
+            (a, b) => new Date(b.created_at || b.date || 0) - new Date(a.created_at || a.date || 0)
+          );
+          setResults(sorted);
+        }
+      })
+      .finally(() => {
+        setLoadingResults(false);
+      });
+
+    try {
+      await Promise.allSettled([statusTask, studentsTask, coachesTask, compsTask, resultsTask]);
     } catch (err) {
       console.error('Error loading data:', err);
+      setDbError(err?.message || 'حدث خطأ أثناء تحميل البيانات');
+    } finally {
+      setLoadingData(false);
     }
   };
 
@@ -193,6 +237,54 @@ function AdminDashboard() {
     if (window.confirm(`هل أنت متأكد من حذف المعلم "${name || 'المحدد'}"؟\n⚠️ سيُحذف حسابه نهائياً من المنصة وقاعدة البيانات.`)) {
       setCoaches(prev => prev.filter(c => c.id !== id));
       await deleteCoach(id);
+    }
+  };
+
+  const handleExportAllCoaches = async () => {
+    if (coaches.length === 0) {
+      alert('لا يوجد مدربون مسجلون لتحميل القائمة');
+      return;
+    }
+    try {
+      const html = await generateAllCoachesReport(coaches, users);
+      downloadWordDocument(html, 'القائمة_الشاملة_للمدربين.doc');
+    } catch (err) {
+      console.error('Export all coaches error:', err);
+      alert('حدث خطأ أثناء تصدير قائمة المدربين');
+    }
+  };
+
+  const handleExportCoachesWithStudents = async () => {
+    if (coaches.length === 0 && users.length === 0) {
+      alert('لا توجد بيانات مدربين أو طلاب لتحميل القائمة');
+      return;
+    }
+    try {
+      const html = await generateCoachesWithStudentsReport(coaches, users);
+      downloadWordDocument(html, 'قائمة_المدربين_وطلابهم.doc');
+    } catch (err) {
+      console.error('Export coaches with students error:', err);
+      alert('حدث خطأ أثناء تصدير قائمة المدربين وطلابهم');
+    }
+  };
+
+  const handleExportSingleCoach = async (coach, assignedStudents) => {
+    try {
+      const studentIds = new Set(assignedStudents.map((s) => String(s.id)));
+      const studentNames = new Set(
+        assignedStudents.map((s) => (s.name || '').trim().toLowerCase()).filter(Boolean)
+      );
+      const coachResults = results.filter((r) => {
+        const rId = String(r.userId || r.user_id || '');
+        const rName = (r.userName || r.user_name || r.studentName || '').trim().toLowerCase();
+        return studentIds.has(rId) || (rName && studentNames.has(rName));
+      });
+      const html = await generateCoachStudentsReport(coach.name, assignedStudents, coachResults);
+      const safeName = (coach.name || 'مدرب').replace(/[^a-zA-Z0-9\u0600-\u06FF]/g, '_');
+      downloadWordDocument(html, `كشف_طلبة_المدرب_${safeName}.doc`);
+    } catch (err) {
+      console.error('Export single coach error:', err);
+      alert('حدث خطأ أثناء تصدير كشف المدرب');
     }
   };
 
@@ -516,10 +608,11 @@ function AdminDashboard() {
           <button
             className="btn"
             onClick={loadAllData}
+            disabled={loadingData}
             title="إعادة جلب أحدث البيانات من قاعدة البيانات"
-            style={{ backgroundColor: '#3b82f6', color: 'white', display: 'flex', alignItems: 'center', gap: '4px' }}
+            style={{ backgroundColor: '#3b82f6', color: 'white', display: 'flex', alignItems: 'center', gap: '4px', opacity: loadingData ? 0.7 : 1 }}
           >
-            🔄 تحديث
+            {loadingData ? '⏳ جاري التحميل...' : '🔄 تحديث'}
           </button>
           <button
             className="btn"
@@ -539,6 +632,41 @@ function AdminDashboard() {
           </button>
         </div>
       </div>
+
+      {dbError && (
+        <div
+          style={{
+            background: '#fef2f2',
+            border: '1.5px solid #fca5a5',
+            color: '#b91c1c',
+            padding: '12px 16px',
+            borderRadius: '12px',
+            marginBottom: '14px',
+            fontWeight: 700,
+            fontSize: '0.92rem',
+          }}
+        >
+          ⚠️ {dbError}
+        </div>
+      )}
+
+      {loadingData && (
+        <div
+          style={{
+            background: '#eff6ff',
+            border: '1.5px solid #93c5fd',
+            color: '#1d4ed8',
+            padding: '10px 16px',
+            borderRadius: '12px',
+            marginBottom: '14px',
+            fontWeight: 700,
+            fontSize: '0.92rem',
+          }}
+        >
+          ⏳ جاري جلب البيانات من قاعدة بيانات Neon...
+          {loadingResults ? ' (قد يستغرق تحميل سجل النتائج بضع ثوانٍ)' : ''}
+        </div>
+      )}
 
       <div className="admin-tabs">
         <button className={`admin-tab ${activeTab === 'dashboard' ? 'active' : ''}`} onClick={() => setActiveTab('dashboard')}>
@@ -752,7 +880,7 @@ function AdminDashboard() {
 
       {activeTab === 'coaches' && (
         <div className="admin-coaches-section">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '10px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
             <div>
               <h3 style={{ margin: 0, color: 'var(--primary-dark)' }}>
                 👨‍🏫 المعلمون والمدربون المسجلون ({coaches.length})
@@ -761,13 +889,55 @@ function AdminDashboard() {
                 يعرض كل معلم مع قائمة تفصيلية بالطلبة الذين اختاروه
               </span>
             </div>
-            <input
-              type="text"
-              placeholder="🔍 ابحث عن معلم، مدرسة، أو هاتف..."
-              value={coachSearchTerm}
-              onChange={(e) => setCoachSearchTerm(e.target.value)}
-              style={{ width: '280px', padding: '9px 14px', borderRadius: '10px', border: '1.5px solid #cbd5e1', outline: 'none' }}
-            />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={handleExportAllCoaches}
+                style={{
+                  background: 'linear-gradient(135deg, #1e3a8a, #2563eb)',
+                  color: 'white',
+                  border: 'none',
+                  padding: '9px 15px',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  fontWeight: 'bold',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  boxShadow: '0 2px 6px rgba(37,99,235,0.25)',
+                  fontSize: '0.88rem',
+                }}
+              >
+                📥 تحميل جميع المدربين (Word)
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCoachesWithStudents}
+                style={{
+                  background: 'linear-gradient(135deg, #0f766e, #0d9488)',
+                  color: 'white',
+                  border: 'none',
+                  padding: '9px 15px',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  fontWeight: 'bold',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  boxShadow: '0 2px 6px rgba(13,148,136,0.25)',
+                  fontSize: '0.88rem',
+                }}
+              >
+                📋 تحميل المدربين وطلابهم (Word)
+              </button>
+              <input
+                type="text"
+                placeholder="🔍 ابحث عن معلم، مدرسة، أو هاتف..."
+                value={coachSearchTerm}
+                onChange={(e) => setCoachSearchTerm(e.target.value)}
+                style={{ width: '260px', padding: '9px 14px', borderRadius: '10px', border: '1.5px solid #cbd5e1', outline: 'none' }}
+              />
+            </div>
           </div>
 
           {coaches.length === 0 ? (
@@ -792,17 +962,7 @@ function AdminDashboard() {
                 })
                 .map((coach) => {
                   // Find all students who picked this coach
-                  const coachNameNorm = (coach.name || '').trim().toLowerCase();
-                  const assignedStudents = users.filter((u) => {
-                    if (!u.coach) return false;
-                    const uCoachNorm = u.coach.trim().toLowerCase();
-                    return (
-                      uCoachNorm === coachNameNorm ||
-                      uCoachNorm.includes(coachNameNorm) ||
-                      coachNameNorm.includes(uCoachNorm) ||
-                      String(u.coachId) === String(coach.id)
-                    );
-                  });
+                  const assignedStudents = matchStudentsForCoach(coach, users);
 
                   return (
                     <div
@@ -872,7 +1032,7 @@ function AdminDashboard() {
                           </div>
                         </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                           <span
                             style={{
                               background: assignedStudents.length > 0 ? '#dcfce7' : '#f1f5f9',
@@ -885,6 +1045,23 @@ function AdminDashboard() {
                           >
                             👥 {assignedStudents.length} طلاب مسجلين
                           </span>
+
+                          <button
+                            type="button"
+                            onClick={() => handleExportSingleCoach(coach, assignedStudents)}
+                            style={{
+                              background: '#eff6ff',
+                              color: '#1d4ed8',
+                              border: '1px solid #93c5fd',
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              cursor: 'pointer',
+                              fontWeight: 700,
+                              fontSize: '0.85rem',
+                            }}
+                          >
+                            📄 تصدير Word
+                          </button>
 
                           <button
                             type="button"

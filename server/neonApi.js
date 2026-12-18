@@ -1,18 +1,133 @@
-import { neon } from '@neondatabase/serverless';
+import { neon, neonConfig } from '@neondatabase/serverless';
+import dns from 'node:dns';
+import https from 'node:https';
 import dotenv from 'dotenv';
-import path from 'path';
 
 // Load .env
-dotenv.config();
+dotenv.config({ quiet: true });
+
+// Use public DNS resolvers (Cloudflare / Google) for local dev environments
+// where the default ISP/Windows DNS fails to resolve Neon endpoints.
+const publicDnsResolver = new dns.Resolver();
+publicDnsResolver.setServers(['1.1.1.1', '8.8.8.8']);
+
+const DNS_CACHE_TTL_MS = 60_000;
+const dnsCache = new Map();
+
+function neonDnsLookup(hostname, opts, cb) {
+  let options = opts;
+  let callback = cb;
+  if (typeof options === 'function') {
+    callback = options;
+    options = {};
+  }
+
+  const returnResult = (addresses) => {
+    if (options && options.all) {
+      return callback(
+        null,
+        addresses.map((address) => ({ address, family: 4 }))
+      );
+    }
+    return callback(null, addresses[0], 4);
+  };
+
+  const cached = dnsCache.get(hostname);
+  if (cached && cached.expiresAt > Date.now() && cached.addresses.length > 0) {
+    return returnResult(cached.addresses);
+  }
+
+  publicDnsResolver.resolve4(hostname, (err, addresses) => {
+    if (err || !addresses || addresses.length === 0) {
+      return dns.lookup(hostname, options, callback);
+    }
+    dnsCache.set(hostname, {
+      addresses,
+      expiresAt: Date.now() + DNS_CACHE_TTL_MS,
+    });
+    return returnResult(addresses);
+  });
+}
+
+const neonHttpsAgent = new https.Agent({
+  keepAlive: true,
+  lookup: neonDnsLookup,
+});
+
+neonConfig.fetchFunction = (url, options = {}) => {
+  return new Promise((resolve, reject) => {
+    const targetUrl = new URL(url);
+    const bodyBuf = options.body
+      ? Buffer.isBuffer(options.body)
+        ? options.body
+        : Buffer.from(options.body, 'utf8')
+      : null;
+    const reqHeaders = { ...(options.headers || {}) };
+    if (bodyBuf) {
+      reqHeaders['Content-Length'] = String(bodyBuf.length);
+    }
+    const req = https.request(
+      {
+        hostname: targetUrl.hostname,
+        port: targetUrl.port || 443,
+        path: targetUrl.pathname + targetUrl.search,
+        method: options.method || 'GET',
+        headers: reqHeaders,
+        agent: neonHttpsAgent,
+        signal: options.signal,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const status = res.statusCode || 500;
+          const bodyBuffer =
+            status === 204 || status === 304 ? null : Buffer.concat(chunks);
+          const responseHeaders = new Headers();
+          for (const [key, value] of Object.entries(res.headers || {})) {
+            if (Array.isArray(value)) {
+              for (const v of value) responseHeaders.append(key, v);
+            } else if (value !== undefined) {
+              responseHeaders.set(key, String(value));
+            }
+          }
+          resolve(
+            new Response(bodyBuffer, {
+              status,
+              statusText: res.statusMessage || '',
+              headers: responseHeaders,
+            })
+          );
+        });
+      }
+    );
+    req.on('error', reject);
+    if (bodyBuf) {
+      req.write(bodyBuf);
+    }
+    req.end();
+  });
+};
 
 let sql = null;
+let currentDbUrl = null;
 let initialized = false;
+let initPromise = null;
 
 export function getDb() {
   const dbUrl = process.env.DATABASE_URL || process.env.VITE_DATABASE_URL;
-  if (!dbUrl) return null;
-  if (!sql) {
+  if (!dbUrl) {
+    sql = null;
+    currentDbUrl = null;
+    initialized = false;
+    initPromise = null;
+    return null;
+  }
+  if (!sql || currentDbUrl !== dbUrl) {
     sql = neon(dbUrl);
+    currentDbUrl = dbUrl;
+    initialized = false;
+    initPromise = null;
   }
   return sql;
 }
@@ -20,8 +135,10 @@ export function getDb() {
 export async function initTables() {
   const db = getDb();
   if (!db || initialized) return;
+  if (initPromise) return initPromise;
 
-  try {
+  initPromise = (async () => {
+    try {
     // 1. Students table (بيانات الطالب)
     await db`
       CREATE TABLE IF NOT EXISTS students (
@@ -102,11 +219,16 @@ export async function initTables() {
       );
     `;
 
-    initialized = true;
-    console.log('✅ [Neon] Successfully initialized all tables (students, coaches, competitions, results)');
-  } catch (err) {
-    console.error('❌ [Neon] Error initializing tables:', err.message);
-  }
+      initialized = true;
+      console.log('✅ [Neon] Successfully initialized all tables (students, coaches, competitions, results)');
+    } catch (err) {
+      console.error('❌ [Neon] Error initializing tables:', err.message);
+    } finally {
+      initPromise = null;
+    }
+  })();
+
+  return initPromise;
 }
 
 // Handler helper to read request body
@@ -138,7 +260,7 @@ export async function neonApiMiddleware(req, res, next) {
   }
 
   // Reload env dynamically if needed
-  dotenv.config();
+  dotenv.config({ quiet: true, override: true });
   const db = getDb();
 
   // Status check
